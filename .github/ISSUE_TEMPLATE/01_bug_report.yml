@@ -1,5 +1,5 @@
 name: 🐛 Report a bug
-description: Help improve OctoPi-UpToDate by reporting observed bugs. Got a question or need support? See "Have questions or need support?" instead!
+description: Help improve DecaPi-UpToDate by reporting observed bugs. Got a question or need support? See "Have questions or need support?" instead!
 body:
   - type: markdown
     attributes:
@@ -11,15 +11,15 @@ body:
         If something isn't working right, you have questions or need help, [**get in touch on the forums**](https://community.octoprint.org/c/support/).
 
 
-        Only proceed here if you are 100% sure the issue you are seeing is actually a bug in OctoPi-UpToDate's build scripts. If in doubt, check
+        Only proceed here if you are 100% sure the issue you are seeing is actually a bug in DecaPi-UpToDate's build scripts. If in doubt, check
         in on the forums first, we can always file a bug from a support request later.
   - type: dropdown
     attributes:
-      label: What OctoPi-UpToDate modification is involved?
+      label: What DecaPi-UpToDate modification is involved?
       options:
         - 00-enforce-32bit-kernel
         - 01-add-yq
-        - 02-update-octoprint
+        - 02-update-decaprint
         - 03-update-boot
         - 04-update-libcamera-apps
         - 80-install-user-fix
@@ -46,13 +46,13 @@ body:
       required: true
   - type: checkboxes
     attributes:
-      label: Please confirm you have understood that you can ONLY report issues with the particular OctoPi-UpToDate build scripts here, not general OctoPrint or OctoPi issues.
+      label: Please confirm you have understood that you can ONLY report issues with the particular DecaPi-UpToDate build scripts here, not general OctoPrint or OctoPi issues.
       options:
         - label: I confirm that my issue is **NOT** about OctoPrint.
           required: true
         - label: I confirm that my issue is **NOT** about OctoPi.
           required: true
-        - label: I confirm that my issue is **ONLY** about OctoPi-UpToDate.
+        - label: I confirm that my issue is **ONLY** about DecaPi-UpToDate.
           required: true
   - type: textarea
     attributes:

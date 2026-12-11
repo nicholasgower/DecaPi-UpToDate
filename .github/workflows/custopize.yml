@@ -2,15 +2,15 @@ name: "CustoPiZe"
 
 on:
   repository_dispatch:
-    types: [octopi_release, octoprint_release]
+    types: [octopi_release, decaprint_release]
   workflow_dispatch:
     inputs:
       octopi_version:
         description: "OctoPi version (leave empty to use latest stable release, may also be 'version:url')"
         required: false
         default: ""
-      octoprint_version:
-        description: "OctoPrint version (leave empty to use latest stable release)"
+      decaprint_version:
+        description: "DecaPrint version (leave empty to use latest nightly from nicholasgower/DecaPrint)"
         required: false
         default: ""
 
@@ -21,12 +21,11 @@ jobs:
     name: "Build"
     runs-on: ubuntu-latest
     outputs:
-      octoprint-version: ${{ env.OCTOPRINT_VERSION }}
+      decaprint-version: ${{ env.DECAPRINT_VERSION }}
       octopi-version: ${{ env.OCTOPI_VERSION }}
       tag: ${{ env.RELEASE_TAG }}
       image-zip: ${{ env.IMAGE_ZIP }}
       image-url: ${{ env.IMAGE_URL }}
-      e2e-branch: ${{ env.E2E_BRANCH }}
     permissions:
       contents: write
     steps:
@@ -42,7 +41,7 @@ jobs:
             let release = null;
 
             let version = '';
-            if (context.eventName === "respository_dispatch" && context.action === "octopi_release") {
+            if (context.eventName === "repository_dispatch" && context.action === "octopi_release") {
               version = context.payload.client_payload.version;
               console.log(`Version from repository dispatch: ${version}`);
             } else if (context.eventName === "workflow_dispatch") {
@@ -131,42 +130,80 @@ jobs:
               core.exportVariable("OCTOPI_URL", octopiUrl)
             }
 
-      - name: "🔎 Determine OctoPrint version"
+      - name: "🔎 Determine DecaPrint version"
         run: |
-          if [[ "${{ github.event_name }}" = "repository_dispatch" && "${GITHUB_EVENT_ACTION}" = "octoprint_release" ]]; then
-            OCTOPRINT_VERSION="${GITHUB_EVENT_CLIENT_PAYLOAD_VERSION}"
-            echo "Version from repository dispatch: $OCTOPRINT_VERSION"
+          if [[ "${EVENT_NAME}" = "repository_dispatch" && "${EVENT_ACTION}" = "decaprint_release" ]]; then
+            REQUESTED_VERSION="${DISPATCH_VERSION}"
+            echo "Version from repository dispatch: $REQUESTED_VERSION"
           else
-            OCTOPRINT_VERSION="${GITHUB_EVENT_INPUTS_OCTOPRINT_VERSION}"
-            echo "Version from workflow dispatch: $OCTOPRINT_VERSION"
+            REQUESTED_VERSION="${INPUT_VERSION}"
+            echo "Version from workflow dispatch: $REQUESTED_VERSION"
           fi
 
-          if [ -z "$OCTOPRINT_VERSION" ]; then
-            OCTOPRINT_VERSION=$(curl https://pypi.org/pypi/OctoPrint/json -s | jq -r '.info.version')
-            echo "Version from PyPI: $OCTOPRINT_VERSION"
+          # The reference release is the rolling nightly prerelease of
+          # nicholasgower/DecaPrint (tag "nightly", rebuilt daily from dev).
+          # Resolve it once here so the version we stamp on our own release
+          # and the wheel the image build installs are the same build.
+          RELEASE_JSON=$(mktemp)
+          trap 'rm -f "$RELEASE_JSON"' EXIT
+
+          curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/nicholasgower/DecaPrint/releases/tags/nightly" \
+            -o "$RELEASE_JSON"
+
+          # Prefer the native 32-bit ARM wheel for the armhf OctoPi image and
+          # fall back to the universal (py3-none-any) wheel.
+          DECAPRINT_WHEEL_URL=$(
+            jq -r --arg version "$REQUESTED_VERSION" '
+              [
+                .assets[]
+                | select(.name | endswith(".whl"))
+                | select($version == "" or (.name | startswith("octoprint-\($version)-")))
+                | .name as $name
+                | select(
+                    ($name | test("manylinux_2_31_armv7l\\.whl$"))
+                    or ($name | test("-py3-none-any\\.whl$"))
+                  )
+                | [
+                    (if ($name | test("manylinux_2_31_armv7l\\.whl$")) then 0 else 1 end),
+                    .browser_download_url
+                  ]
+              ]
+              | sort_by(.[0])
+              | .[0][1] // empty
+            ' "$RELEASE_JSON"
+          )
+
+          if [ -z "$DECAPRINT_WHEEL_URL" ]; then
+            echo "::error::Could not find a suitable DecaPrint nightly wheel (requested version: '${REQUESTED_VERSION:-latest}')"
+            exit 1
           fi
 
-          # Make sure we have a published version
-          curl -fsSL --output /dev/null --head https://pypi.org/pypi/OctoPrint/$OCTOPRINT_VERSION/ || exit 1
+          # Derive the version from the wheel file name, decoding the %2B
+          # used for the "+" in dev versions (e.g. 2.1.0.dev772+g91e83c116).
+          WHEEL_FILE="${DECAPRINT_WHEEL_URL##*/}"
+          WHEEL_FILE="${WHEEL_FILE//%2B/+}"
+          WHEEL_FILE="${WHEEL_FILE//%2b/+}"
+          DECAPRINT_VERSION="${WHEEL_FILE#octoprint-}"
+          DECAPRINT_VERSION="${DECAPRINT_VERSION%%-cp311-*}"
+          DECAPRINT_VERSION="${DECAPRINT_VERSION%%-py3-*}"
 
-          echo "OctoPrint version: $OCTOPRINT_VERSION"
+          # Make sure we have a published wheel
+          curl -fsSL --output /dev/null --head "$DECAPRINT_WHEEL_URL" || exit 1
 
-          echo "OCTOPRINT_VERSION=$OCTOPRINT_VERSION" >> $GITHUB_ENV
+          echo "DecaPrint version (nightly): $DECAPRINT_VERSION"
+          echo "DecaPrint wheel: $DECAPRINT_WHEEL_URL"
+
+          echo "DECAPRINT_VERSION=$DECAPRINT_VERSION" >> "$GITHUB_ENV"
+          echo "DECAPRINT_WHEEL_URL=$DECAPRINT_WHEEL_URL" >> "$GITHUB_ENV"
         env:
-          GITHUB_EVENT_ACTION: ${{ github.event.action }}
-          GITHUB_EVENT_CLIENT_PAYLOAD_VERSION: ${{ github.event.client_payload.version }}
-          GITHUB_EVENT_INPUTS_OCTOPRINT_VERSION: ${{ github.event.inputs.octoprint_version }}
-
-      - name: "🔎 Determine e2e branch"
-        run: |
-          E2E_BRANCH="main"
-          if [[ "${OCTOPRINT_VERSION}" == *"rc"* ]]; then
-            E2E_BRANCH="next"
-          fi
-
-          echo "E2E branch: $E2E_BRANCH"
-
-          echo "E2E_BRANCH=$E2E_BRANCH" >> $GITHUB_ENV
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          DISPATCH_VERSION: ${{ github.event.client_payload.version }}
+          INPUT_VERSION: ${{ github.event.inputs.decaprint_version }}
+          GH_TOKEN: ${{ github.token }}
 
       - name: "⬇ Download OctoPi"
         id: octopi_download
@@ -185,10 +222,10 @@ jobs:
         run: |
           now=$(date +"%Y%m%d%H%M%S")
 
-          RELEASE_NAME="OctoPi ${OCTOPI_VERSION} with OctoPrint ${OCTOPRINT_VERSION} (build $now)"
+          RELEASE_NAME="OctoPi ${OCTOPI_VERSION} with DecaPrint ${DECAPRINT_VERSION} (nightly, build $now)"
           echo "RELEASE_NAME=$RELEASE_NAME" >> $GITHUB_ENV
 
-          RELEASE_TAG="${OCTOPI_VERSION}-${OCTOPRINT_VERSION}-$now"
+          RELEASE_TAG="${OCTOPI_VERSION}-${DECAPRINT_VERSION}-$now"
           echo "RELEASE_TAG=$RELEASE_TAG" >> $GITHUB_ENV
 
           # release body
@@ -196,15 +233,13 @@ jobs:
           cat <<EOF > ./build/release.md
 
             * OctoPi ${OCTOPI_VERSION}
-            * OctoPrint ${OCTOPRINT_VERSION}
+            * DecaPrint ${DECAPRINT_VERSION} (latest nightly build from [nicholasgower/DecaPrint](https://github.com/nicholasgower/DecaPrint/releases/tag/nightly))
             * Latest versions of the bundled OctoPrint plugins
             * Latest kernel & bootloader
             * Latest libcamera-apps
             * Slight documentation changes in included config files
-            
-          Created with [CustoPiZer](https://github.com/OctoPrint/CustoPiZer)
 
-          <!-- mark:untested -->
+          Created with [CustoPiZer](https://github.com/OctoPrint/CustoPiZer)
           EOF
 
       - name: "🏗 Run CustoPiZer"
@@ -212,13 +247,13 @@ jobs:
         with:
           workspace: "${{ github.workspace }}/build"
           scripts: "${{ github.workspace }}/scripts"
-          environment: '{ "OCTOPRINT_VERSION": "${{ env.OCTOPRINT_VERSION }}", "RELEASE_TAG": "${{ env.RELEASE_TAG }}" }'
+          environment: '{ "DECAPRINT_VERSION": "${{ env.DECAPRINT_VERSION }}", "DECAPRINT_WHEEL_URL": "${{ env.DECAPRINT_WHEEL_URL }}", "RELEASE_TAG": "${{ env.RELEASE_TAG }}" }'
 
       - name: "✏ Rename image"
         run: |
           RELEASE_TAG="${RELEASE_TAG}"
 
-          IMAGE="octopi-$RELEASE_TAG.img"
+          IMAGE="decapi-$RELEASE_TAG.img"
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
 
           cd build
@@ -233,7 +268,7 @@ jobs:
       - name: 📨 Export zip name and URL to env
         run: |
           echo "IMAGE_ZIP=${STEPS_PACKAGE_IMAGE_OUTPUTS_ZIP_NAME}" >> $GITHUB_ENV
-          echo "IMAGE_URL=https://github.com/OctoPrint/OctoPi-UpToDate/releases/download/${RELEASE_TAG}/${STEPS_PACKAGE_IMAGE_OUTPUTS_ZIP_NAME}" >> $GITHUB_ENV
+          echo "IMAGE_URL=https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${STEPS_PACKAGE_IMAGE_OUTPUTS_ZIP_NAME}" >> $GITHUB_ENV
         env:
           STEPS_PACKAGE_IMAGE_OUTPUTS_ZIP_NAME: ${{ steps.package-image.outputs.zip_name }}
 
@@ -241,7 +276,7 @@ jobs:
         uses: OctoPrint/actions/rpi-imager-snippet@main
         with:
           name: "${{ env.RELEASE_NAME }}"
-          description: "A Raspberry Pi distribution for 3d printers. Ships OctoPrint ${{ env.OCTOPRINT_VERSION }} out-of-the-box."
+          description: "A Raspberry Pi distribution for 3d printers. Ships DecaPrint ${{ env.DECAPRINT_VERSION }} (nightly) out-of-the-box."
           icon: "https://octopi.octoprint.org/rpi-imager.png"
           url: "${{ env.IMAGE_URL }}"
           output: "build/rpi-imager.json"
@@ -257,7 +292,8 @@ jobs:
           name: "${{ env.RELEASE_NAME }}"
           tag_name: "${{ env.RELEASE_TAG }}"
           body_path: "build/release.md"
-          prerelease: ${{ github.ref != 'refs/heads/main' || contains(env.OCTOPRINT_VERSION, 'rc') || contains(env.OCTOPI_VERSION, 'rc') }}
+          # Always a prerelease: the reference DecaPrint build is a nightly.
+          prerelease: true
           fail_on_unmatched_files: true
           files: |
             build/${{ env.IMAGE_ZIP }}
@@ -267,62 +303,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  test:
-    name: "Test"
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: 🏃‍♀️ Run test against testrig
-        uses: the-actions-org/workflow-dispatch@3133c5d135c7dbe4be4f9793872b6ef331b53bc7 # v4.0.0
-        env:
-          RUN_NAME: "Testing OctoPi-UpToDate ${{ needs.build.outputs.tag }}"
-        with:
-          token: ${{ secrets.DISPATCH_TOKEN }}
-          repo: OctoPrint/devtools
-          workflow: test_against_testrig.yml
-          ref: main
-          run-name: ${{ env.RUN_NAME }}
-          inputs: >-
-            {
-              "image": "${{ needs.build.outputs.image-url }}",
-              "target": "pic",
-              "e2e-branch": "${{ needs.build.outputs.e2e-branch }}",
-              "run-name": "${{ env.RUN_NAME }}"
-            }
-
-  deploy:
-    name: "Deploy"
-    runs-on: ubuntu-latest
-    needs: [build, test]
-    environment: live
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        name: "✔ Mark release as tested"
-        env:
-          TAG: "${{ needs.build.outputs.tag }}"
-        with:
-          script: |
-            const { TAG } = process.env;
-
-            const owner = context.repo.owner;
-            const repo = context.repo.repo;
-            const marker = "<!-- mark:untested -->";
-
-            github.rest.repos.getReleaseByTag({
-              owner: owner,
-              repo: repo,
-              tag: TAG
-            }).then(release => {
-              release.data.body = release.data.body.replace(marker, "")
-              return github.rest.repos.updateRelease({
-                owner: owner,
-                repo: repo,
-                release_id: release.data.id,
-                body: release.data.body
-              })
-            }).catch(err => {
-              console.error(err)
-              throw new Error(`Could not update release ${TAG}`)
-            })

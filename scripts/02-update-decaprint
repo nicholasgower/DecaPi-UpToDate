@@ -1,0 +1,96 @@
+set -x
+set -e
+
+export LC_ALL=C
+
+source /common.sh
+install_cleanup_trap
+
+BUNDLED="OctoPrint-FileCheck OctoPrint-FirmwareCheck OctoPrint-PiSupport"
+
+USER=pi
+VENV=/opt/octopi/oprint
+[ -f $VENV ] || VENV=/home/pi/oprint
+
+if [ -z "$DECAPRINT_WHEEL_URL" ]; then
+    # No wheel was pinned by the workflow (e.g. local `task build` run):
+    # resolve the latest nightly release of nicholasgower/DecaPrint
+    # ourselves, selecting the wheel for this image's architecture.
+    # Set DECAPRINT_VERSION to pin a specific nightly version instead.
+    DECAPRINT_WHEEL_URL=$(python3 - <<'PY'
+import json
+import os
+import platform
+import sys
+import urllib.request
+
+request = urllib.request.Request(
+    "https://api.github.com/repos/nicholasgower/DecaPrint/releases/tags/nightly",
+    headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "decapi-uptodate",
+    },
+)
+with urllib.request.urlopen(request) as response:
+    release = json.load(response)
+
+wheels = [
+    asset
+    for asset in release["assets"]
+    if asset["name"].endswith(".whl")
+]
+
+version = os.environ.get("DECAPRINT_VERSION", "")
+if version:
+    wheels = [
+        asset
+        for asset in wheels
+        if asset["name"].startswith(f"octoprint-{version}-")
+    ]
+
+platform_wheels = {
+    "armv7l": "manylinux_2_31_armv7l.whl",
+    "aarch64": "manylinux_2_28_aarch64.whl",
+    "x86_64": "manylinux_2_28_x86_64.whl",
+}
+suffix = platform_wheels.get(platform.machine(), "")
+
+pick = None
+if suffix:
+    pick = next(
+        (asset for asset in wheels if asset["name"].endswith(suffix)),
+        None,
+    )
+if pick is None:
+    pick = next(
+        (
+            asset
+            for asset in wheels
+            if asset["name"].endswith("-py3-none-any.whl")
+        ),
+        None,
+    )
+
+if pick is None:
+    sys.exit(
+        "no suitable DecaPrint nightly wheel found for "
+        f"arch={platform.machine()!r} version={version or 'latest'!r}"
+    )
+
+print(pick["browser_download_url"])
+PY
+)
+fi
+
+sudo -u $USER $VENV/bin/pip install -U "$DECAPRINT_WHEEL_URL" $BUNDLED
+
+# make sure to mark the file check wizard as seen
+if [ $(/usr/local/bin/yq '.server.seenWizards.file_check' /home/pi/.octoprint/config.yaml) == "null" ]; then
+    sudo -u $USER FILECHECK_WIZARD=$(sudo -u $USER $VENV/bin/python -c "import octoprint_file_check; print(octoprint_file_check.WIZARD_VERSION)") /usr/local/bin/yq -i '.server.seenWizards.file_check = env(FILECHECK_WIZARD)' /home/pi/.octoprint/config.yaml
+fi
+
+# fixes for broken packages from piwheels
+if [[ $(sudo -u $USER $VENV/bin/python --version | cut -d' ' -f2) =~ ^3\.11\. && $(sudo -u $USER $VENV/bin/pip freeze | grep -i tornado | cut -d= -f3) == "6.4.2" ]]; then
+    # fetch sdist for tornado 6.4.2 under Python 3.11
+    sudo -u $USER $VENV/bin/pip install --no-binary=tornado "tornado==6.4.2" --force-reinstall
+fi

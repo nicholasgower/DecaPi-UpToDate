@@ -7,5 +7,5 @@ source /common.sh
 install_cleanup_trap
 
 if [ -n "$RELEASE_TAG" ]; then
-    echo "$RELEASE_TAG" > /etc/octopiuptodate_build
+    echo "$RELEASE_TAG" > /etc/decapiuptodate_build
 fi

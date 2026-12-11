@@ -6,17 +6,17 @@ body:
     attributes:
       label: "Feedback"
       value: |
-        This is a ticket to collect feedback on the latest build of the new camera stack (some background on that [here](https://github.com/OctoPrint/OctoPi-UpToDate/issues/2)) for OctoPi-UpToDate. 
+        This is a ticket to collect feedback on the latest build of the new camera stack (some background on that [here](https://github.com/nicholasgower/DecaPi-UpToDate/issues/2)) for DecaPi-UpToDate. 
 
-        Currently, that is **BUILD**. Find the image here: https://github.com/OctoPrint/OctoPi-UpToDate/releases/tag/TAG
+        Currently, that is **BUILD**. Find the image here: https://github.com/nicholasgower/DecaPi-UpToDate/releases/tag/TAG
 
         Config docs are available here: https://faq.octoprint.org/camera-streamer-config
 
-        The source tree used for the build is here: https://github.com/OctoPrint/OctoPi-UpToDate/tree/camera-streamer
+        The source tree used for the build is here: https://github.com/nicholasgower/DecaPi-UpToDate/tree/camera-streamer
 
         ## Changelog
 
-        ### Changes in [build BUILD](https://github.com/OctoPrint/OctoPi-UpToDate/releases/tag/TAG) from YYYY-MM-DD
+        ### Changes in [build BUILD](https://github.com/nicholasgower/DecaPi-UpToDate/releases/tag/TAG) from YYYY-MM-DD
 
         - ...
 

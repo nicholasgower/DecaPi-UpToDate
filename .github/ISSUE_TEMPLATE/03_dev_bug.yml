@@ -1,5 +1,5 @@
 name: "🧑‍💻 Internal: Dev Bug"
-description: Only use this issue type if you are a maintainer or collaborator of OctoPi-UpToDate!
+description: Only use this issue type if you are a maintainer or collaborator of DecaPi-UpToDate!
 labels: ["bug"]
 body:
   - type: textarea
@@ -23,5 +23,5 @@ body:
     attributes:
       label: Verification
       options:
-        - label: I'm a maintainer or collaborator of OctoPi-UpToDate and allowed to use this issue type
+        - label: I'm a maintainer or collaborator of DecaPi-UpToDate and allowed to use this issue type
           required: true
